@@ -11,6 +11,8 @@
   "license": "ISC",
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
+    "cli-table3": "^0.6.5",
+    "dotenv": "^17.4.2",
     "fast-check": "^4.8.0",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3"

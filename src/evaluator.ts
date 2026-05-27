@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import vm from 'node:vm';
 import * as ts from 'typescript';
+import fs from 'node:fs';
 
 function compileInSandbox(code: string, funcName: string): Function {
   const sandbox = { module: { exports: {} } };
@@ -33,59 +34,82 @@ const executeSafely = (fn: Function, args: any[]) => {
 export function runDifferentialTest(implementations: string[], funcName: string, arbitraries: fc.Arbitrary<any>[]) {
   const compiledFuncs = implementations.map(code => compileInSandbox(code, funcName));
 
-  console.log(`⚡ Running specification discovery across ${compiledFuncs.length} implementations...`);
+  console.log(`⚡ Generating 10,000 inputs for comprehensive analysis...`);
 
-  // Use fc.check instead of fc.assert to get a clean result object without throwing
-  const result = fc.check(
-    (fc as any).property(...arbitraries, (...args: any[]) => {
-      const results = compiledFuncs.map(fn => executeSafely(fn, args));
-      const baseline = JSON.stringify(results[0]);
-      return results.every(res => JSON.stringify(res) === baseline);
-    }),
-    { numRuns: 10000, seed: Date.now() }
-  ) as any;
+  // Bypass the property runner and just use fast-check to generate raw inputs
+  const combinedArbitrary = (fc as any).tuple(...arbitraries);
+  const testInputs = fc.sample(combinedArbitrary, { numRuns: 10000, seed: Date.now() });
 
-  if (!result.failed) {
-    console.log("✅ CONSENSUS: All implementations interpreted your prompt the exact same way.");
-    return true;
-  } else {
-    console.log("\n=======================================================");
-    console.log("🤔 AMBIGUITY DISCOVERED IN YOUR PROMPT");
-    console.log("=======================================================\n");
-    console.log("The AI found an edge case where valid interpretations of your prompt disagree.");
-    
-    console.log("\n📍 SCENARIO (Minimal Input):");
-    console.log(JSON.stringify(result.counterexample, null, 2));
-    
+  const report = {
+    totalInputsTested: 10000,
+    consensusCount: 0,
+    divergenceCount: 0,
+    ambiguityClasses: {} as Record<string, any>
+  };
+
+  // Manually evaluate all 10,000 inputs
+  for (const args of testInputs) {
+    const results = compiledFuncs.map(fn => executeSafely(fn, args as any[]));
+    const baseline = JSON.stringify(results[0]);
+    const isConsensus = results.every(res => JSON.stringify(res) === baseline);
+
+    if (isConsensus) {
+      report.consensusCount++;
+      continue;
+    }
+
+    report.divergenceCount++;
+
+    // Group the results to see who agreed with who
     const behaviorGroups: Record<string, number[]> = {};
-    
-    compiledFuncs.forEach((fn, index) => {
-      // Safely pass the clean counterexample array into the functions
-      const res = executeSafely(fn, result.counterexample as any[]);
-      const resultString = JSON.stringify(res);
-      
-      if (!behaviorGroups[resultString]) {
-        behaviorGroups[resultString] = [];
-      }
-      behaviorGroups[resultString].push(index);
+    results.forEach((res, index) => {
+      const resStr = JSON.stringify(res);
+      if (!behaviorGroups[resStr]) behaviorGroups[resStr] = [];
+      behaviorGroups[resStr].push(index);
     });
 
-    let groupNum = 1;
-    for (const [resultStr, implIndices] of Object.entries(behaviorGroups)) {
-      console.log(`\n🔹 OPTION ${groupNum}: Return ${resultStr}`);
-      console.log(`   (Derived by ${implIndices.length} implementation${implIndices.length > 1 ? 's' : ''})`);
+    // Create a unique hash/key for this specific philosophical split
+    const splitKey = Object.entries(behaviorGroups)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([resStr, indices]) => `Group[${indices.length}]`)
+      .join(' VS ');
+
+    // If this is a new type of disagreement, set up the data structure
+    if (!report.ambiguityClasses[splitKey]) {
+      const breakdownWithCode: Record<string, any> = {};
       
-      const representativeIndex = implIndices[0];
-      const code = implementations[representativeIndex];
-      const functionOnly = code.substring(code.indexOf('function '));
-      
-      console.log(`   --- Logic approach ---`);
-      console.log(functionOnly.trim());
-      console.log(`   ----------------------`);
-      groupNum++;
+      for (const [resStr, indices] of Object.entries(behaviorGroups)) {
+        const representativeIndex = indices[0];
+        const code = implementations[representativeIndex];
+        const functionOnly = code.substring(code.indexOf('function ')).trim();
+        
+        breakdownWithCode[resStr] = {
+           implementations: indices.map(i => i + 1), // 1-indexed for human readability
+           representativeCode: functionOnly
+        };
+      }
+
+      report.ambiguityClasses[splitKey] = {
+        behaviors: breakdownWithCode,
+        triggeringInputs: []
+      };
     }
-    
-    console.log("\n💡 NEXT STEP: Update your prompt to explicitly specify which option you want.");
-    return false;
+
+    // Save the input that caused this specific disagreement
+    report.ambiguityClasses[splitKey].triggeringInputs.push(args);
   }
+
+  // Print a clean, minimal summary to the console
+  if (report.divergenceCount === 0) {
+    console.log("✅ CONSENSUS: All implementations interpreted your prompt the exact same way.");
+  } else {
+    console.log(`\n🤔 Found ${report.divergenceCount} diverging inputs across ${Object.keys(report.ambiguityClasses).length} distinct ambiguity classes.`);
+  }
+
+  // Save the massive dataset to a file
+  const outputPath = './specification_discovery_report.json';
+  fs.writeFileSync(outputPath, JSON.stringify(report, null, 2), 'utf-8');
+  console.log(`💾 Full analysis saved to: ${outputPath}\n`);
+
+  return report.divergenceCount === 0;
 }

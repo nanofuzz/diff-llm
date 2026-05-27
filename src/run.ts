@@ -4,6 +4,7 @@ import fc from 'fast-check';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
+import 'dotenv/config';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 
@@ -135,7 +136,7 @@ async function main() {
   console.log(`✅ [Planner] Setup complete for: ${config.signature.name}(${config.signature.params.join(', ')})`);
 
   // Step B: Generate
-  const aiGenerations = await generateImplementations(config, 7);
+  const aiGenerations = await generateImplementations(config, 4);
 
   console.log("💾 Saving generated implementations to disk for inspection...");
   const formattedOutput = aiGenerations

@@ -1,0 +1,10 @@
+# API Keys and Secrets
+.env
+
+# Dependencies
+node_modules/
+
+# Generated Artifacts
+specification_discovery_report.json
+report.html
+generated_implementations.ts
